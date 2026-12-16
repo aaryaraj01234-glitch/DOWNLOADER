@@ -1,0 +1,6 @@
+{
+  "name": "Downloader",
+  "description": "A minimal, universal video downloader interface for supported public media URLs from Instagram Reels, YouTube Shorts, and Facebook Reels.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
