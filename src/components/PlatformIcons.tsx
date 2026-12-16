@@ -1,3 +1,4 @@
+import { FileVideo } from 'lucide-react';
 import type { PlatformId } from '../shared/types.ts';
 
 interface IconProps {
@@ -69,5 +70,6 @@ export function PlatformIcon({
 }) {
   if (platform === 'instagram') return <InstagramIcon className={className} />;
   if (platform === 'youtube') return <YouTubeIcon className={className} />;
-  return <FacebookIcon className={className} />;
+  if (platform === 'facebook') return <FacebookIcon className={className} />;
+  return <FileVideo className={className} strokeWidth={1.75} aria-hidden="true" />;
 }

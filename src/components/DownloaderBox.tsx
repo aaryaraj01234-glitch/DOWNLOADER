@@ -1,10 +1,11 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   AlertCircle,
   Clipboard,
   Download,
   Loader2,
   RotateCcw,
+  Upload,
   X,
 } from 'lucide-react';
 import type { ResolvedMedia, ResolveResponse } from '../shared/types.ts';
@@ -14,7 +15,7 @@ import { VideoPreview } from './VideoPreview.tsx';
 
 type InterfaceState =
   | { status: 'idle' }
-  | { status: 'loading' }
+  | { status: 'loading'; label?: string }
   | { status: 'success'; data: ResolvedMedia }
   | {
       status: 'error';
@@ -27,6 +28,7 @@ export function DownloaderBox() {
   const [state, setState] = useState<InterfaceState>({ status: 'idle' });
   const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const detectedPlatform = detectClientPlatform(url);
   const isLoading = state.status === 'loading';
@@ -43,7 +45,7 @@ export function DownloaderBox() {
       return;
     }
 
-    setState({ status: 'loading' });
+    setState({ status: 'loading', label: 'Checking link...' });
 
     try {
       const response = await fetch('/api/resolve', {
@@ -77,6 +79,8 @@ export function DownloaderBox() {
         UNSUPPORTED_URL_PATH: 'unsupported',
         PLATFORM_RESTRICTED: 'restricted',
         NOT_FOUND: 'not_found',
+        RATE_LIMITED: 'network',
+        PAYLOAD_TOO_LARGE: 'invalid',
         NETWORK_ERROR: 'network',
         SERVER_ERROR: 'network',
       };
@@ -98,6 +102,53 @@ export function DownloaderBox() {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     void resolveUrl(url);
+  };
+
+  const handleOwnedFileSelect = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setPasteFeedback(null);
+    setState({ status: 'loading', label: 'Preparing file...' });
+
+    try {
+      const response = await fetch('/api/upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'X-Filename': encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+
+      const body = (await response.json().catch(() => null)) as ResolveResponse | null;
+      if (!body) {
+        setState({
+          status: 'error',
+          kind: 'network',
+          message: 'Unable to process the uploaded file right now.',
+        });
+        return;
+      }
+
+      if (body.ok) {
+        setState({ status: 'success', data: body.data });
+        return;
+      }
+
+      setState({
+        status: 'error',
+        kind: 'invalid',
+        message: body.message,
+      });
+    } catch {
+      setState({
+        status: 'error',
+        kind: 'network',
+        message: 'Unable to upload this file. Check your connection and try again.',
+      });
+    }
   };
 
   const handlePaste = async () => {
@@ -200,7 +251,7 @@ export function DownloaderBox() {
             {isLoading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
-                <span>Checking link...</span>
+                <span>{state.label || 'Checking link...'}</span>
               </>
             ) : (
               <>
@@ -212,7 +263,7 @@ export function DownloaderBox() {
         </div>
       </form>
 
-      {/* Clean unboxed Platform Indicators */}
+      {/* Clean unboxed Platform Indicators + optional user-owned file upload */}
       <div
         aria-label="Supported platforms"
         className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs font-medium text-[#77777D] dark:text-[#98989F]"
@@ -251,6 +302,28 @@ export function DownloaderBox() {
           <FacebookIcon className="h-3.5 w-3.5" />
           <span>Facebook</span>
         </span>
+
+        <span aria-hidden="true" className="text-black/15 dark:text-white/15">
+          ·
+        </span>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".mp4,.m4v,.mov,.webm,.m4a,.mp3,video/mp4,video/quicktime,video/webm,audio/mp4,audio/mpeg"
+          onChange={handleOwnedFileSelect}
+          className="hidden"
+          aria-label="Upload owned media file"
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isLoading}
+          className="inline-flex items-center gap-1.5 hover:text-[#171717] dark:hover:text-[#F5F5F7] transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2878F0] rounded"
+        >
+          <Upload className="h-3.5 w-3.5" strokeWidth={1.85} />
+          <span>Upload owned file</span>
+        </button>
       </div>
 
       {/* Loading Skeleton State */}
@@ -299,7 +372,7 @@ export function DownloaderBox() {
               <p className="mt-1 text-sm leading-relaxed text-[#77777D] dark:text-[#98989F]">
                 {state.message}
               </p>
-              {state.kind === 'network' && (
+              {state.kind === 'network' && url.trim() && (
                 <button
                   type="button"
                   onClick={() => void resolveUrl(url)}

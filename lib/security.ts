@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import net from 'node:net';
 
 const TOKEN_SECRET: Buffer = process.env.DOWNLOAD_TOKEN_SECRET
@@ -7,7 +8,9 @@ const TOKEN_SECRET: Buffer = process.env.DOWNLOAD_TOKEN_SECRET
   : crypto.randomBytes(32);
 
 export interface DownloadTokenPayload {
-  downloadUrl: string;
+  kind: 'remote' | 'upload';
+  downloadUrl?: string;
+  uploadId?: string;
   filename: string;
   mimeType: string;
   exp: number;
@@ -45,12 +48,13 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   return true;
 }
 
-function matchesHostAllowlist(hostname: string, allowlist: string[]): boolean {
+export function matchesHostAllowlist(hostname: string, allowlist: string[]): boolean {
   const lower = hostname.toLowerCase();
   return allowlist.some((pattern) => {
-    const p = pattern.toLowerCase();
+    const p = pattern.trim().toLowerCase();
+    if (!p) return false;
     if (p.startsWith('*.')) {
-      const suffix = p.slice(1); // ".cdninstagram.com"
+      const suffix = p.slice(1);
       return lower.endsWith(suffix) && lower.length > suffix.length;
     }
     return lower === p;
@@ -123,7 +127,7 @@ export async function assertSafePublicUrl(
 export function signDownloadToken(payload: Omit<DownloadTokenPayload, 'exp'>): string {
   const fullPayload: DownloadTokenPayload = {
     ...payload,
-    exp: Date.now() + 10 * 60 * 1000,
+    exp: Date.now() + 15 * 60 * 1000,
   };
   const body = Buffer.from(JSON.stringify(fullPayload), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url');
@@ -147,16 +151,16 @@ export function verifyDownloadToken(token: string): DownloadTokenPayload | null 
     const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as DownloadTokenPayload;
     if (
       !parsed ||
-      typeof parsed.downloadUrl !== 'string' ||
+      (parsed.kind !== 'remote' && parsed.kind !== 'upload') ||
       typeof parsed.filename !== 'string' ||
       typeof parsed.mimeType !== 'string' ||
       typeof parsed.exp !== 'number'
     ) {
       return null;
     }
-    if (Date.now() > parsed.exp) {
-      return null;
-    }
+    if (parsed.kind === 'remote' && typeof parsed.downloadUrl !== 'string') return null;
+    if (parsed.kind === 'upload' && typeof parsed.uploadId !== 'string') return null;
+    if (Date.now() > parsed.exp) return null;
     return parsed;
   } catch {
     return null;
@@ -173,4 +177,53 @@ export function sanitizeFilename(name: string, fallbackExt = 'mp4'): string {
     return `downloader-video.${fallbackExt}`;
   }
   return cleaned.includes('.') ? cleaned : `${cleaned}.${fallbackExt}`;
+}
+
+export async function readJsonBodyWithLimit<T = Record<string, unknown>>(
+  req: IncomingMessage & { body?: unknown },
+  maxBytes = 16 * 1024,
+): Promise<T> {
+  if (req.body && typeof req.body === 'object') {
+    return req.body as T;
+  }
+  if (typeof req.body === 'string') {
+    if (Buffer.byteLength(req.body, 'utf8') > maxBytes) {
+      throw new PayloadTooLargeError();
+    }
+    return (req.body ? JSON.parse(req.body) : {}) as T;
+  }
+
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      throw new PayloadTooLargeError();
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {} as T;
+  return JSON.parse(raw) as T;
+}
+
+export class PayloadTooLargeError extends Error {
+  constructor(message = 'Request body exceeds the maximum allowed size.') {
+    super(message);
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
+export function setSecurityHeaders(res: ServerResponse): void {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+}
+
+export function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
+  setSecurityHeaders(res);
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(data));
 }

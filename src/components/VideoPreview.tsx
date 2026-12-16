@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { AlertCircle, Check, Download, ExternalLink, Film, Loader2 } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  Download,
+  ExternalLink,
+  Film,
+  Loader2,
+  Play,
+  X,
+} from 'lucide-react';
 import type { DownloadOption, ResolvedMedia } from '../shared/types.ts';
 import { formatBytes, formatDuration } from '../utils/urlClient.ts';
 import { PlatformIcon } from './PlatformIcons.tsx';
@@ -8,8 +17,14 @@ interface VideoPreviewProps {
   media: ResolvedMedia;
 }
 
+function isIosBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent);
+}
+
 export function VideoPreview({ media }: VideoPreviewProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  const [showEmbed, setShowEmbed] = useState(false);
   const [activeOptionId, setActiveOptionId] = useState<string | null>(null);
   const [completedOptionId, setCompletedOptionId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -20,6 +35,14 @@ export function VideoPreview({ media }: VideoPreviewProps) {
     setCompletedOptionId(null);
 
     try {
+      // On iOS Safari, trigger native attachment download directly so mobile download manager handles the stream reliably.
+      if (isIosBrowser()) {
+        const directUrl = `/api/download?token=${encodeURIComponent(option.downloadToken)}`;
+        window.location.assign(directUrl);
+        setCompletedOptionId(option.id);
+        return;
+      }
+
       const response = await fetch('/api/download', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -75,7 +98,9 @@ export function VideoPreview({ media }: VideoPreviewProps) {
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-[#77777D] dark:text-[#98989F] p-3 text-center">
               <Film className="h-6 w-6 opacity-70" strokeWidth={1.6} />
-              <span className="text-xs">Preview unavailable</span>
+              <span className="text-xs">
+                {media.platform === 'uploaded' ? 'Ready to download' : 'Preview unavailable'}
+              </span>
             </div>
           )}
         </div>
@@ -108,7 +133,7 @@ export function VideoPreview({ media }: VideoPreviewProps) {
             </h2>
           )}
 
-          {/* Download options or honest unavailable notice */}
+          {/* Download options or transparent unavailable notice */}
           {media.downloadAvailable && media.options.length > 0 ? (
             <div className="mt-4 space-y-2">
               <p className="text-xs font-medium text-[#77777D] dark:text-[#98989F]">
@@ -190,21 +215,55 @@ export function VideoPreview({ media }: VideoPreviewProps) {
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-[#77777D] dark:text-[#98989F]">
                     {media.downloadUnavailableReason ||
-                      'This source does not expose a permitted direct download file.'}
+                      "Direct downloading isn't available for this link. You can open the original content."}
                   </p>
-                  <div className="mt-3">
-                    <a
-                      href={media.canonicalUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.08] dark:border-white/[0.12] bg-white dark:bg-[#141417] px-3 text-xs font-medium text-[#171717] dark:text-[#F5F5F7] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] transition-colors whitespace-nowrap"
-                    >
-                      <span>View on {media.platformName}</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {media.canonicalUrl && (
+                      <a
+                        href={media.canonicalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.08] dark:border-white/[0.12] bg-white dark:bg-[#141417] px-3 text-xs font-medium text-[#171717] dark:text-[#F5F5F7] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] transition-colors whitespace-nowrap"
+                      >
+                        <span>Open original content</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    {media.embedUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setShowEmbed((prev) => !prev)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-black/[0.08] dark:border-white/[0.12] bg-white dark:bg-[#141417] px-3 text-xs font-medium text-[#171717] dark:text-[#F5F5F7] hover:bg-[#F5F5F7] dark:hover:bg-[#232329] transition-colors whitespace-nowrap"
+                      >
+                        {showEmbed ? (
+                          <>
+                            <X className="h-3 w-3" />
+                            <span>Hide preview</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3 w-3" />
+                            <span>Watch preview</span>
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Optional Permitted Embed Player */}
+          {showEmbed && media.embedUrl && (
+            <div className="mt-3 overflow-hidden rounded-xl border border-black/[0.07] dark:border-white/[0.09] bg-black aspect-[9/16] max-h-[380px] mx-auto sm:mx-0">
+              <iframe
+                src={media.embedUrl}
+                title={media.title || `${media.platformName} embed`}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+                className="h-full w-full border-0"
+              />
             </div>
           )}
         </div>
